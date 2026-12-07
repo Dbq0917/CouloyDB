@@ -3,7 +3,6 @@ package CouloyDB
 import (
 	"io"
 	"os"
-	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -79,12 +78,18 @@ func (db *DB) merge() error {
 	if err != nil {
 		return err
 	}
+	defer func() {
+		_ = mergeDb.Close()
+	}()
 
 	// open a hintFile, store the index
 	hintFile, err := data.OpenHintFile(mergePath)
 	if err != nil {
 		return err
 	}
+	defer func() {
+		_ = hintFile.Close()
+	}()
 
 	// iterate every dataFile and process them
 	for _, oldFile := range mergeFiles {
@@ -155,6 +160,9 @@ func (db *DB) merge() error {
 	if err != nil {
 		return err
 	}
+	defer func() {
+		_ = mergeFinishedFile.Close()
+	}()
 	mergeFinRecord := &data.LogRecord{
 		Key:   public.MERGE_FIN_Key,
 		Value: []byte(strconv.Itoa(int(nowMergeFile))),
@@ -172,11 +180,7 @@ func (db *DB) merge() error {
 
 // create a new directory
 func (db *DB) getMergePath() string {
-	// get the parent dir
-	dir := path.Dir(path.Clean(db.options.DirPath))
-	// get the current dir name
-	base := path.Base(db.options.DirPath)
-	return filepath.Join(dir, base+public.MergeDirName)
+	return filepath.Join(filepath.Clean(db.options.DirPath), public.MergeDirName)
 }
 
 func (db *DB) loadMergeFiles() error {
@@ -199,6 +203,9 @@ func (db *DB) loadMergeFiles() error {
 	var mergeFileNames []string
 
 	for _, ent := range dirEnts {
+		if ent.Name() == public.FileLockName {
+			continue
+		}
 		if ent.Name() == public.MergeFinishedFileName {
 			MergeFin = true
 		}
@@ -219,10 +226,12 @@ func (db *DB) loadMergeFiles() error {
 	var fileId uint32
 	for ; fileId < nonMergeFileId; fileId++ {
 		fileName := data.GetDataFileName(db.options.DirPath, fileId)
-		if _, err := os.Stat(fileName); err != nil {
+		if _, err := os.Stat(fileName); err == nil {
 			if err := os.Remove(fileName); err != nil {
 				return err
 			}
+		} else if !os.IsNotExist(err) {
+			return err
 		}
 	}
 

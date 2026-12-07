@@ -334,26 +334,22 @@ func (db *DB) Sync() error {
 func (db *DB) mergeWorker() {
 	var mergeInterval time.Duration
 	var mergeTicker *time.Ticker
-	var needTicker bool
+	var mergeTickerC <-chan time.Time
 
 	// The minimum interval for merging is 1 minute. Otherwise, the merge is not scheduled by default
 	if db.options.MergeInterval >= 60 {
 		mergeInterval = time.Duration(db.options.MergeInterval) * time.Second
 		mergeTicker = time.NewTicker(mergeInterval)
-		needTicker = true
-	} else {
-		mergeTicker = time.NewTicker(1)
-		mergeTicker.Stop()
-		needTicker = false
+		mergeTickerC = mergeTicker.C
 	}
 	for {
 		select {
 		case <-db.mergeChan:
 			db.mergeDone <- db.merge()
-			if needTicker {
+			if mergeTicker != nil {
 				mergeTicker.Reset(mergeInterval)
 			}
-		case <-mergeTicker.C:
+		case <-mergeTickerC:
 			_ = db.Merge()
 		}
 	}
@@ -430,6 +426,7 @@ func checkOptions(opt *Options) error {
 	if opt.DirPath == "" {
 		return errors.New("DirPath can not be empty")
 	}
+	opt.DirPath = filepath.Clean(opt.DirPath)
 	if opt.DataFileSize < 0 {
 		return errors.New("DataFileSize must be greater than 0")
 	}
